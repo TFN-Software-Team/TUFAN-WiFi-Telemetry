@@ -114,3 +114,14 @@ npm run dev           # 2. terminal → http://localhost:3000/kurulum
 ```
 `.env.example`'daki yerel değerlerle çalışır (kurulum anahtarı `yerel-kurulum`).
 Kontrol: `npx tsc --noEmit && npx eslint src && npx next build`.
+
+## S3 kapalıyken canlı siteyi denemek (gerçek EMQX'e sahte veri)
+
+```bash
+cd web
+npm run sahte-s3 -- <broker-adresi> tufan-aks   # şifreyi sorar (her harf * görünür)
+```
+`tufan/aks/tel`'e saniyede 5 sahte satır basar; panel "SAHTE VERİ" gösterir,
+EMQX kuralı kayda da yazar. Ctrl+C ile durur. **Gerçek S3 açıkken çalıştırma.**
+Şifre `WifiSecrets.h`'teki `MQTT_TEL_PASSWORD`'tür; oradaki `\\` gerçekte tek `\`'dir.
+`SICAKLIK_TESTI=1` ile sıcaklık uyarısı da denenir.
