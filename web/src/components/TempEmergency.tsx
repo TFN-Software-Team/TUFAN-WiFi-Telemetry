@@ -1,62 +1,64 @@
 "use client";
 
-// Ekranın ortasında çıkan batarya sıcaklık uyarısı + gizli sesli alarm menüsü.
+// Ekranın ortasında çıkan batarya sıcaklık uyarısı + sesli alarm.
 //
 // - 40 °C (uyarı) ve 55 °C (kritik) eşiklerinde pencere açılır.
 // - "Gördüm" ile kapanır. Seviye yükselirse (uyarı → kritik) ya da sıcaklık
 //   düşüp yeniden yükselirse pencere tekrar açılır.
-// - Sesli alarm herkese açık bir ayar değildir: sol alt köşedeki görünmez
-//   kareye (yerini bilen) tıklayınca küçük bir menü açılır: sesi aç/kapa,
-//   kendi ses dosyanı yükle, dinle, varsayılan bip'e dön. Ayarlar ve dosya
-//   yalnız BU tarayıcıda saklanır (localStorage + IndexedDB); sunucuya gitmez.
+// - Sesli alarm HERKESTE VARSAYILAN AÇIK. Çalan ses, admin'in yüklediği
+//   dosyadır (sunucuda, /api/alarm-sesi); yoksa varsayılan bip.
+// - Sol alt köşedeki görünmez kare (yerini bilen) küçük bir menü açar:
+//   herkes kendi tarayıcısında sesi kapatıp açabilir ve dinleyebilir;
+//   yalnız admin ses dosyasını yükler / kaldırır.
+// - Tarayıcılar, sayfaya bir kez tıklanmadan ses çaldırmaz; o zamana kadar
+//   üstte "bir kez tıklayın" notu görünür.
 
 import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { TEMP_CRIT_C, TEMP_WARN_C, type TempLevel } from "@/lib/tel";
 
 const RANK: Record<TempLevel, number> = { normal: 0, uyari: 1, kritik: 2 };
-const MAX_FILE_MB = 5;
+const MAX_FILE_MB = 4;
 
-// ---- sesli alarm aç/kapa tercihi (localStorage, sekmeler arası eşitlenir) ----
-const SOUND_KEY = "tufan_sesli_alarm";
-const SOUND_EVENT = "tufan-sesli-alarm";
-function subscribeSound(cb: () => void) {
+// ---- bu tarayıcıda ses kapatıldı mı? (varsayılan: açık) ----
+const MUTE_KEY = "tufan_ses_kapali";
+const MUTE_EVENT = "tufan-ses-kapali";
+function subscribeMute(cb: () => void) {
   window.addEventListener("storage", cb);
-  window.addEventListener(SOUND_EVENT, cb);
+  window.addEventListener(MUTE_EVENT, cb);
   return () => {
     window.removeEventListener("storage", cb);
-    window.removeEventListener(SOUND_EVENT, cb);
+    window.removeEventListener(MUTE_EVENT, cb);
   };
 }
-const soundSnapshot = () => window.localStorage.getItem(SOUND_KEY) === "1";
-const soundServerSnapshot = () => false;
-function setSoundPref(on: boolean) {
-  window.localStorage.setItem(SOUND_KEY, on ? "1" : "0");
-  window.dispatchEvent(new Event(SOUND_EVENT));
+const soundOnSnapshot = () => window.localStorage.getItem(MUTE_KEY) !== "1";
+const soundOnServer = () => true;
+function setSoundOn(on: boolean) {
+  window.localStorage.setItem(MUTE_KEY, on ? "0" : "1");
+  window.dispatchEvent(new Event(MUTE_EVENT));
 }
 
-// ---- yüklenen ses dosyası (IndexedDB; localStorage dosya için küçük) ----
-type StoredSound = { name: string; blob: Blob };
-function idb(): Promise<IDBDatabase> {
-  return new Promise((resolve, reject) => {
-    const req = indexedDB.open("tufan-telemetri", 1);
-    req.onupgradeneeded = () => req.result.createObjectStore("ayar");
-    req.onsuccess = () => resolve(req.result);
-    req.onerror = () => reject(req.error);
-  });
+// ---- sayfaya tıklandı mı? (tarayıcı ses izni) ----
+function subscribeActivation(cb: () => void) {
+  const opts = { capture: true } as const;
+  window.addEventListener("pointerdown", cb, opts);
+  window.addEventListener("keydown", cb, opts);
+  return () => {
+    window.removeEventListener("pointerdown", cb, opts);
+    window.removeEventListener("keydown", cb, opts);
+  };
 }
-async function idbDo<T>(mode: IDBTransactionMode, fn: (s: IDBObjectStore) => IDBRequest): Promise<T> {
-  const db = await idb();
-  return new Promise<T>((resolve, reject) => {
-    const req = fn(db.transaction("ayar", mode).objectStore("ayar"));
-    req.onsuccess = () => resolve(req.result as T);
-    req.onerror = () => reject(req.error);
-  }).finally(() => db.close());
+let activatedFallback = false;
+const activationSnapshot = () => {
+  const ua = (navigator as Navigator & { userActivation?: { hasBeenActive: boolean } }).userActivation;
+  return ua ? ua.hasBeenActive : activatedFallback;
+};
+if (typeof window !== "undefined") {
+  const mark = () => { activatedFallback = true; };
+  window.addEventListener("pointerdown", mark, { capture: true, once: true });
+  window.addEventListener("keydown", mark, { capture: true, once: true });
 }
-const loadSound = () => idbDo<StoredSound | undefined>("readonly", (s) => s.get("alarm_sesi"));
-const saveSound = (v: StoredSound) => idbDo<unknown>("readwrite", (s) => s.put(v, "alarm_sesi"));
-const clearSound = () => idbDo<unknown>("readwrite", (s) => s.delete("alarm_sesi"));
 
-// ---- varsayılan bip (dosya yüklenmemişse) ----
+// ---- varsayılan bip ----
 let audioCtx: AudioContext | null = null;
 function ensureAudio() {
   if (!audioCtx) audioCtx = new AudioContext();
@@ -82,7 +84,11 @@ function playBeep(crit: boolean) {
   else beep(ctx, 880, t, 0.2);
 }
 
-export function TempEmergency({ level, tempH, stale }: { level: TempLevel; tempH: number | null; stale: boolean }) {
+type SoundInfo = { name: string; updatedAt: number } | null;
+
+export function TempEmergency({ level, tempH, stale, isAdmin }: {
+  level: TempLevel; tempH: number | null; stale: boolean; isAdmin: boolean;
+}) {
   const [ack, setAck] = useState<TempLevel>("normal");
   // Sıcaklık onaylanan seviyenin altına inerse onayı da indir (React'in
   // "prop değişince state'i ayarla" kalıbı; render sırasında yapılır).
@@ -90,36 +96,38 @@ export function TempEmergency({ level, tempH, stale }: { level: TempLevel; tempH
   const open = RANK[level] > RANK[ack];
   const crit = level === "kritik";
 
-  const soundOn = useSyncExternalStore(subscribeSound, soundSnapshot, soundServerSnapshot);
+  const soundOn = useSyncExternalStore(subscribeMute, soundOnSnapshot, soundOnServer);
+  const activated = useSyncExternalStore(subscribeActivation, activationSnapshot, () => false);
   const [menu, setMenu] = useState(false);
-  const [fileName, setFileName] = useState<string | null>(null);
-  const [fileUrl, setFileUrl] = useState<string | null>(null);
   const [menuMsg, setMenuMsg] = useState("");
+  const [busy, setBusy] = useState(false);
+  const [info, setInfo] = useState<SoundInfo>(null);
+  const [reload, setReload] = useState(0);
   const player = useRef<HTMLAudioElement | null>(null);
   const fileInput = useRef<HTMLInputElement | null>(null);
+  const fileUrl = info ? `/api/alarm-sesi?v=${info.updatedAt}` : null;
 
-  // Kayıtlı ses dosyasını yükle.
+  // Sunucudaki alarm sesinin bilgisi.
   useEffect(() => {
     let cancelled = false;
-    loadSound().then((v) => {
-      if (cancelled || !v) return;
-      setFileName(v.name);
-      setFileUrl(URL.createObjectURL(v.blob));
-    }).catch(() => { /* IndexedDB yoksa varsayılan bip */ });
+    fetch("/api/alarm-sesi?bilgi=1", { cache: "no-store" })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((v: SoundInfo) => { if (!cancelled) setInfo(v); })
+      .catch(() => {});
     return () => { cancelled = true; };
-  }, []);
+  }, [reload]);
 
-  // Dosya değişince çalıcıyı hazırla, eskisini bırak.
+  // Dosya değişince çalıcıyı hazırla.
   useEffect(() => {
     if (!fileUrl) { player.current = null; return; }
     const a = new Audio(fileUrl);
     a.preload = "auto";
     player.current = a;
-    return () => { a.pause(); URL.revokeObjectURL(fileUrl); };
+    return () => { a.pause(); };
   }, [fileUrl]);
 
-  // Pencere açıkken ve ses açıksa çal. Yüklenen dosya: bitince yeniden
-  // başlar (kritikte hemen, uyarıda en geç 4 sn sonra). Dosya yoksa bip.
+  // Pencere açıkken ve ses açıksa çal. Dosya bitince yeniden başlar
+  // (kritikte hemen, uyarıda en geç 4 sn sonra). Dosya yoksa bip.
   useEffect(() => {
     if (!open || !soundOn) return;
     const play = () => {
@@ -133,10 +141,9 @@ export function TempEmergency({ level, tempH, stale }: { level: TempLevel; tempH
     return () => { clearInterval(id); player.current?.pause(); };
   }, [open, soundOn, crit, fileUrl]);
 
-  // Tarayıcılar sesi ancak sayfaya bir tıklamadan sonra çalar: ilk
-  // dokunuşta ses motorunu hazırla (tercih açıksa).
+  // İlk tıklamada bip motorunu da hazırla (bazı tarayıcılar ayrıca ister).
   useEffect(() => {
-    if (!soundOn) return;
+    if (!soundOn || activated) return;
     const prime = () => { ensureAudio(); };
     window.addEventListener("pointerdown", prime, { once: true });
     window.addEventListener("keydown", prime, { once: true });
@@ -144,9 +151,8 @@ export function TempEmergency({ level, tempH, stale }: { level: TempLevel; tempH
       window.removeEventListener("pointerdown", prime);
       window.removeEventListener("keydown", prime);
     };
-  }, [soundOn]);
+  }, [soundOn, activated]);
 
-  // Menü: Escape ile kapanır.
   useEffect(() => {
     if (!menu) return;
     const onKey = (e: KeyboardEvent) => { if (e.key === "Escape") setMenu(false); };
@@ -156,21 +162,42 @@ export function TempEmergency({ level, tempH, stale }: { level: TempLevel; tempH
 
   const toggleSound = () => {
     const next = !soundOn;
-    if (next) ensureAudio(); // bu tıklama sesi "izinli" hale getirir
-    setSoundPref(next);
+    if (next) ensureAudio();
+    setSoundOn(next);
   };
 
   const onFile = async (f: File | undefined) => {
     if (!f) return;
     if (!f.type.startsWith("audio/")) { setMenuMsg("Bu bir ses dosyası değil."); return; }
     if (f.size > MAX_FILE_MB * 1024 * 1024) { setMenuMsg(`Dosya en fazla ${MAX_FILE_MB} MB olmalı.`); return; }
+    setBusy(true);
+    setMenuMsg("Yükleniyor…");
     try {
-      await saveSound({ name: f.name, blob: f });
-      setFileName(f.name);
-      setFileUrl(URL.createObjectURL(f));
-      setMenuMsg("Kaydedildi.");
+      const body = new FormData();
+      body.append("dosya", f);
+      const r = await fetch("/api/alarm-sesi", { method: "POST", body });
+      if (!r.ok) {
+        const j = await r.json().catch(() => null);
+        setMenuMsg(j?.error ?? `Yüklenemedi (${r.status}).`);
+      } else {
+        setMenuMsg("Kaydedildi. Herkes bu sesi duyacak.");
+        setReload((n) => n + 1);
+      }
     } catch {
-      setMenuMsg("Kaydedilemedi (tarayıcı izin vermedi).");
+      setMenuMsg("Yüklenemedi (bağlantı).");
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const resetSound = async () => {
+    setBusy(true);
+    try {
+      const r = await fetch("/api/alarm-sesi", { method: "DELETE" });
+      setMenuMsg(r.ok ? "Varsayılan bip'e dönüldü (herkeste)." : `Silinemedi (${r.status}).`);
+      if (r.ok) setReload((n) => n + 1);
+    } finally {
+      setBusy(false);
     }
   };
 
@@ -183,15 +210,14 @@ export function TempEmergency({ level, tempH, stale }: { level: TempLevel; tempH
     } else playBeep(true);
   };
 
-  const resetSound = async () => {
-    try { await clearSound(); } catch { /* yok say */ }
-    setFileName(null);
-    setFileUrl(null);
-    setMenuMsg("Varsayılan bip'e dönüldü.");
-  };
-
   return (
     <>
+      {soundOn && !activated && (
+        <button type="button" className="sound-hint" onClick={() => ensureAudio()}>
+          🔊 Sesli sıcaklık uyarısının çalabilmesi için sayfaya bir kez tıklayın
+        </button>
+      )}
+
       {open && tempH != null && (
         <div className="emg-backdrop">
           <div className={`emg ${crit ? "crit" : "warn"}`} role="alertdialog" aria-modal="true"
@@ -224,14 +250,24 @@ export function TempEmergency({ level, tempH, stale }: { level: TempLevel; tempH
             <input type="checkbox" checked={soundOn} onChange={toggleSound} />
             <span>{soundOn ? "Açık" : "Kapalı"} <span className="muted">(bu tarayıcıda)</span></span>
           </label>
-          <div className="sound-row muted small">Ses: {fileName ?? "varsayılan bip"}</div>
+          <div className="sound-row muted small">Ses: {info?.name ?? "varsayılan bip"}</div>
           <div className="row-actions">
-            <button type="button" className="btn small secondary" onClick={() => fileInput.current?.click()}>Dosya seç</button>
             <button type="button" className="btn small secondary" onClick={testSound}>Dinle</button>
-            {fileName && <button type="button" className="btn small danger" onClick={resetSound}>Bip&apos;e dön</button>}
+            {isAdmin && (
+              <>
+                <button type="button" className="btn small secondary" disabled={busy}
+                  onClick={() => fileInput.current?.click()}>Dosya yükle</button>
+                {info && <button type="button" className="btn small danger" disabled={busy} onClick={resetSound}>Bip&apos;e dön</button>}
+              </>
+            )}
           </div>
-          <input ref={fileInput} type="file" accept="audio/*" hidden
-            onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} />
+          {isAdmin
+            ? <div className="muted small">Yüklenen ses herkeste çalar (en fazla {MAX_FILE_MB} MB).</div>
+            : <div className="muted small">Sesi yalnız admin değiştirebilir.</div>}
+          {isAdmin && (
+            <input ref={fileInput} type="file" accept="audio/*" hidden
+              onChange={(e) => { void onFile(e.target.files?.[0]); e.target.value = ""; }} />
+          )}
           {menuMsg && <div className="muted small">{menuMsg}</div>}
         </div>
       )}

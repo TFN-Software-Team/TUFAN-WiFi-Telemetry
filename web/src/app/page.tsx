@@ -7,7 +7,7 @@ export default async function Home() {
   return (
     <>
       <TopBar user={user} active="panel" />
-      <Dashboard />
+      <Dashboard isAdmin={user.role === "admin"} />
     </>
   );
 }

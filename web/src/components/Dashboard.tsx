@@ -54,7 +54,7 @@ function uptime(ms?: number): string {
   return h ? `${h} sa ${m} dk` : `${m} dk ${s % 60} sn`;
 }
 
-export function Dashboard() {
+export function Dashboard({ isAdmin }: { isAdmin: boolean }) {
   const [conn, setConn] = useState<Conn>("baglaniyor");
   const [connErr, setConnErr] = useState<string>("");
   const [esp, setEsp] = useState<EspStatus | null>(null);
@@ -234,7 +234,7 @@ export function Dashboard() {
 
   return (
     <main className="page">
-      <TempEmergency level={level} tempH={tel ? tel.tempH : null} stale={stale} />
+      <TempEmergency level={level} tempH={tel ? tel.tempH : null} stale={stale} isAdmin={isAdmin} />
       {/* ---- durum satırı ---- */}
       <section className="status-row">
         {connBadge}
