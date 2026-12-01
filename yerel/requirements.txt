@@ -1,0 +1,6 @@
+# Yerel kurulumun tüm Python bağımlılıkları (logger + TUFAN-monitor).
+# Başlatıcılar (wifi_baslat.bat / wifi_baslat.sh) bunu ilk açılışta kendisi kurar.
+paho-mqtt>=1.6
+pyserial
+matplotlib
+pytest

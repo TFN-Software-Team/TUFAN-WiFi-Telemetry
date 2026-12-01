@@ -1,0 +1,33 @@
+# ---- Şifre / kişisel ayar dosyaları: ASLA commit'lenmez ----
+.env
+.env.*
+!.env.example
+logger_ayarlar.json
+WifiSecrets.h
+.vercel/
+
+# ---- Kayıtlar (telemetri verisi repoya girmez) ----
+yerel/logger/logs/
+yerel/monitor/logs/*
+!yerel/monitor/logs/OKUMA_TALIMATI.txt
+*.csv
+!**/tests/**/*.csv
+
+# ---- Python ----
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+
+# ---- Node / Next.js ----
+node_modules/
+.next/
+out/
+*.tsbuildinfo
+next-env.d.ts
+
+# ---- Editör / sistem ----
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/
