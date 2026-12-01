@@ -5,6 +5,7 @@ import type uPlot from "uplot";
 import type { MqttClient } from "mqtt";
 import { parseTel, SYS_LABEL, TEMP_CRIT_C, TEMP_WARN_C, tempLevel, type EspStatus, type Tel } from "@/lib/tel";
 import { TimeChart } from "./TimeChart";
+import { TempEmergency } from "./TempEmergency";
 
 // Canlı panel: tarayıcı EMQX'e WSS ile bağlanır (yalnız okuma yetkili
 // kullanıcı), TEL satırlarını çözer. Açılışta son 15 dk'lık geçmiş
@@ -233,6 +234,7 @@ export function Dashboard() {
 
   return (
     <main className="page">
+      <TempEmergency level={level} tempH={tel ? tel.tempH : null} stale={stale} />
       {/* ---- durum satırı ---- */}
       <section className="status-row">
         {connBadge}
