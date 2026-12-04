@@ -4,8 +4,8 @@
 adresi açar, kullanıcı adı ve şifresiyle girer.
 
 ```
-S3 ──► EMQX ──(canlı, saniyede 5 satır, WSS)──────────► Tarayıcı (giriş sonrası)
-         └──(kural: saniyede 1 satır, HTTP POST)──► /api/ingest ──► Neon Postgres
+AKS ──► S3 köprü ──► EMQX ──(canlı, saniyede 1 satır, WSS)──► Tarayıcı (giriş sonrası)
+                      └──(kural: her satır, HTTP POST)──► /api/ingest ──► Neon Postgres
                                                                   (son 1 saat + kullanıcılar)
 ```
 
@@ -45,15 +45,13 @@ EMQX Cloud konsolu → deployment:
    - URL: `https://<site-adresi>/api/ingest`, method **POST**
    - Header: `Authorization: Bearer <INGEST_TOKEN>`, `Content-Type: text/plain`
    - Body: `${payload}`
-   - Kural SQL'i (saniyede 1 satır; seq 5'in katı olanlar):
+   - Kural SQL'i (her satır; S3 köprüsü AKS gibi saniyede 1 satır yollar):
      ```sql
      SELECT payload FROM "tufan/aks/tel"
-     WHERE int(nth(3, split(payload, ','))) mod 5 = 0
      ```
-     Kaydetmeden önce konsoldaki **SQL test** ile örnek bir TEL satırında dene
-     (ör. `TEL,2,10,...` geçmeli, `TEL,2,11,...` geçmemeli). Bu sözdizimi
-     EMQX'te henüz denenmedi; hata verirse `WHERE` satırını silmek de çalışır,
-     ama o zaman kural kotası 5 kat hızlı harcanır.
+     Kaynak saniyede 5 satır yollarsa (eski S3 simülatörü, `sahte-s3`
+     betiği) kotayı korumak için yalnız her 5. satır kaydedilebilir:
+     `WHERE mod(int(nth(3, split(payload, ','))), 5) = 0` (EMQX'te denendi).
 
 ### 2. GitHub → Vercel
 
@@ -95,7 +93,7 @@ sayfasından ekle.
 | Kota | Harcayan | Yaklaşık |
 |---|---|---|
 | EMQX trafik 1 GB/ay | izleyen her kişi ~3–4 MB/saat | ~200 kişi-saat/ay — **ilk dolacak olan** |
-| EMQX kural işlemi 1 M/ay | saniyede 1 kayıt | S3 ~275 saat/ay açık kalabilir |
+| EMQX kural işlemi 1 M/ay | saniyede 1 kayıt | S3 ~275 saat/ay açık kalabilir (`sahte-s3` 5 Hz basarsa ~55 saat) |
 | Vercel fonksiyon 1 M/ay | aynı kayıtlar + sayfa istekleri | aynı |
 
 EMQX'te harcama limiti $0 ise kota dolunca yayın o ay durabilir; kullanımı

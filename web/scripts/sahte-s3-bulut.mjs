@@ -7,7 +7,8 @@
 // Şifre ekranda görünmeden sorulur (ya da MQTT_PUB_PASSWORD ortam değişkeni).
 // tufan/aks/tel'e saniyede 5 satır, tufan/aks/status'a 5 sn'de bir
 // {"sim":true,...} basar; panel "SAHTE VERİ" rozeti gösterir. Kayıt EMQX
-// kuralıyla (seq 5'in katı) Vercel'e gider, bu betik ayrıca bir şey yapmaz.
+// kuralıyla Vercel'e gider (kural her satırı alır: 5 Hz'te kota 5 kat hızlı
+// harcanır, uzun süre açık bırakma), bu betik ayrıca bir şey yapmaz.
 // Ctrl+C ile durur; çıkarken durum konusuna "online:false" bırakır.
 //
 // SICAKLIK_TESTI=1 → batarya sıcaklığı her 120 sn'de 35 → 60 °C (uyarı denemesi).
